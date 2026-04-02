@@ -13,6 +13,7 @@ Usage:
 
 from __future__ import annotations
 
+import csv
 import os
 import sys
 
@@ -247,40 +248,32 @@ if __name__ == "__main__":
         print("No RGB images found in data/RGB/")
         sys.exit(1)
 
-    fig, axes = plt.subplots(1, 3, figsize=(16, 5))
-    idx = [0]
-
-    if len(sys.argv) > 1:
-        idx[0] = int(sys.argv[1]) % len(image_paths)
+    _SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
+    output_dir = os.path.join(_SCRIPT_DIR, "output")
+    os.makedirs(output_dir, exist_ok=True)
 
     # Fixed RNG seed for reproducible per-path colours.
     rng = np.random.default_rng(42)
 
-    def show(i: int) -> None:
-        path = image_paths[i]
+    for i, path in enumerate(image_paths):
         img, paths = generate_paths(path)
         trajectories = generate_trajectory(path)
 
         _print_trajectories(i, os.path.basename(path), trajectories)
 
-        # Re-run edge detection to obtain the skeleton for display.
         _, edge_mask = process_image(path)
         skeleton = skeletonize(edge_mask)
 
-        for ax in axes:
-            ax.cla()
+        fig, axes = plt.subplots(1, 3, figsize=(16, 5))
 
-        # Panel 1 — original RGB image.
         axes[0].imshow(cv2.cvtColor(img, cv2.COLOR_BGR2RGB))
         axes[0].set_title("RGB")
 
-        # Panel 2 — skeleton.
         axes[1].imshow(skeleton, cmap="gray")
         axes[1].set_title("Skeleton")
 
-        # Panel 3 — detected paths overlaid on the image.
         overlay = cv2.cvtColor(img, cv2.COLOR_BGR2RGB).copy()
-        colours = rng.integers(80, 255, size=(len(paths), 3))
+        colours = rng.integers(80, 255, size=(max(len(paths), 1), 3))
         for j, p in enumerate(paths):
             colour = tuple(int(c) for c in colours[j])
             cv2.polylines(overlay, [p], isClosed=False, color=colour, thickness=2)
@@ -292,18 +285,22 @@ if __name__ == "__main__":
             ax.set_xticks([])
             ax.set_yticks([])
 
-        fig.suptitle(
-            f"Image {i + 1}/{len(image_paths)}  |  press 'n' for next"
-            f"  |  {os.path.basename(path)}"
-        )
-        fig.canvas.draw()
+        basename = os.path.splitext(os.path.basename(path))[0]
+        fig.suptitle(f"{basename}  |  {len(trajectories)} trajectory(s)")
+        plt.tight_layout()
 
-    def on_key(event) -> None:
-        if event.key == "n":
-            idx[0] = (idx[0] + 1) % len(image_paths)
-            show(idx[0])
+        img_save = os.path.join(output_dir, f"{basename}_trajectories.png")
+        fig.savefig(img_save, dpi=150)
+        print(f"  Saved image → {img_save}")
+        plt.close(fig)
 
-    fig.canvas.mpl_connect("key_press_event", on_key)
-    show(idx[0])
-    plt.tight_layout()
-    plt.show()
+        csv_save = os.path.join(output_dir, f"{basename}_trajectories.csv")
+        with open(csv_save, "w", newline="") as fh:
+            writer = csv.writer(fh)
+            writer.writerow(["trajectory", "step", "x", "y", "z"])
+            for t_idx, traj in enumerate(trajectories):
+                for step, (x, y, z) in enumerate(traj):
+                    writer.writerow([t_idx, step, f"{x:.1f}", f"{y:.1f}", f"{z:.1f}"])
+        print(f"  Saved trajectories → {csv_save}")
+
+    print(f"\nDone. {len(image_paths)} image(s) + trajectory CSVs saved to {output_dir}/")
